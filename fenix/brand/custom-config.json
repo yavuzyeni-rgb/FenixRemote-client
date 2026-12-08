@@ -1,0 +1,14 @@
+{
+  "_comment": "FenixRemote istemci yapilandirmasi. gen_custom.py ile imzalanip custom.txt olur. SUNUCU degerleri VPS kurulunca guncellenecek.",
+  "app-name": "FenixRemote",
+  "override-settings": {
+    "custom-rendezvous-server": "fenixremote.fenixel.com",
+    "relay-server": "fenixremote.fenixel.com",
+    "api-server": "http://fenixremote.fenixel.com:21114",
+    "key": "SUNUCU_ID_ED25519_PUB_BURAYA"
+  },
+  "default-settings": {
+    "approve-mode": "password-click",
+    "verification-method": "use-both-passwords"
+  }
+}

@@ -2618,7 +2618,8 @@ pub fn read_custom_client(config: &str) {
         log::error!("Failed to decode custom client config");
         return;
     };
-    const KEY: &str = "5Qbwsde3unUcJBtrx9ZkvUmwFNoExHzpryHuPUdqlWM=";
+    // FenixRemote: custom.txt imza dogrulama anahtari (fenix/tools/gen_custom.py)
+    const KEY: &str = "o+h1+Pe4GA/aJbuKQlsMo97ISIw7bUb+WWakpBt6JyU=";
     let Some(pk) = get_rs_pk(KEY) else {
         log::error!("Failed to parse public key of custom client");
         return;
