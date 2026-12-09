@@ -58,20 +58,75 @@ pub fn support_code() -> Option<String> {
 }
 
 /// macOS: uygulama paketinin adı sabittir; kod indirilen .dmg'nin adındadır
-/// (FenixRemote-Destek-123456.dmg). Kod YALNIZCA çalışan uygulamanın içinde bulunduğu
-/// disk görüntüsünden okunur: kurulu uygulama ya da başka bir yerden açılan kopya, ortamda
-/// duran bir destek dosyası yüzünden kendiliğinden bir oturuma katılmaz.
+/// (FenixRemote-Destek-123456.dmg). Bkz. `dmg_match`.
 #[cfg(target_os = "macos")]
-fn macos_code_from_dmg() -> Option<String> {
+fn macos_dmg_match() -> Option<(String, bool)> {
     let exe = std::env::current_exe().ok()?;
     let out = std::process::Command::new("/usr/bin/hdiutil").arg("info").output().ok()?;
-    code_for_exe_from_hdiutil(&String::from_utf8_lossy(&out.stdout), exe.to_str()?)
+    dmg_match(&String::from_utf8_lossy(&out.stdout), exe.to_str()?)
+}
+
+#[cfg(target_os = "macos")]
+fn macos_code_from_dmg() -> Option<String> {
+    macos_dmg_match().map(|(c, _)| c)
+}
+
+/// Bu süreç kesin olarak bir destek dosyası mı? (dosya adı, ortam değişkeni ya da uygulama
+/// doğrudan destek DMG'sinin içinden / Gatekeeper kopyasından çalışıyor). Uygulamalar'a
+/// sürüklenmiş kopya oturuma katılır ama kesin sayılmaz: teknisyenin kurulu uygulaması,
+/// takılı kalmış bir destek DMG'si yüzünden kısıtlı arayüze düşmesin.
+fn is_strict_support() -> bool {
+    static STRICT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *STRICT.get_or_init(|| {
+        if let Ok(v) = std::env::var("FENIX_SUPPORT_CODE") {
+            if code_from_name(&format!("destek-{}", v.trim())).is_some() {
+                return true;
+            }
+        }
+        if let Ok(name) = std::env::var(crate::common::PORTABLE_APPNAME_RUNTIME_ENV_KEY) {
+            if code_from_name(&name).is_some() {
+                return true;
+            }
+        }
+        if std::env::current_exe()
+            .ok()
+            .and_then(|exe| code_from_name(exe.to_str().unwrap_or_default()))
+            .is_some()
+        {
+            return true;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((_, strict)) = macos_dmg_match() {
+            return strict;
+        }
+        false
+    })
+}
+
+/// Destek dosyasında arayüzü sadeleştirir: yalnızca gelen bağlantı (uzak ID kutusu, adres
+/// defteri, son bağlantılar yok), ayarlar, hesap girişi ve kurulum kapalı. Teknisyenin
+/// kurduğu normal uygulama etkilenmez. `load_custom_client` sonunda çağrılır.
+pub fn apply_support_ui() {
+    if !is_strict_support() {
+        return;
+    }
+    let mut hard = hbb_common::config::HARD_SETTINGS.write().unwrap();
+    hard.insert("conn-type".to_owned(), "incoming".to_owned());
+    for k in ["disable-settings", "disable-account", "disable-ab", "disable-installation"] {
+        hard.insert(k.to_owned(), "Y".to_owned());
+    }
 }
 
 /// `hdiutil info` çıktısından, `exe` yolunu içeren takılı görüntünün destek kodunu bulur.
 /// Gatekeeper uygulamayı rastgele bir yola taşıdıysa (App Translocation) bağ kurulamaz;
 /// o durumda yalnızca tek bir destek görüntüsü takılıysa onun kodu kabul edilir.
 pub fn code_for_exe_from_hdiutil(info: &str, exe: &str) -> Option<String> {
+    dmg_match(info, exe).map(|(c, _)| c)
+}
+
+/// `(kod, kesin)`: kesin = uygulama doğrudan destek görüntüsünün içinden ya da App
+/// Translocation kopyasından çalışıyor; değilse tek takılı destek görüntüsünden çıkarım.
+pub fn dmg_match(info: &str, exe: &str) -> Option<(String, bool)> {
     let mut images: Vec<(String, Vec<String>)> = Vec::new();
     for section in info.split("================================================") {
         let mut image_path = None;
@@ -93,7 +148,7 @@ pub fn code_for_exe_from_hdiutil(info: &str, exe: &str) -> Option<String> {
     }
     let inside = |mount: &str| exe.starts_with(&format!("{}/", mount.trim_end_matches('/')));
     if let Some((path, _)) = images.iter().find(|(_, m)| m.iter().any(|x| inside(x))) {
-        return code_from_name(path);
+        return code_from_name(path).map(|c| (c, true));
     }
     // Uygulama takili bir disk goruntusunden calismiyor: App Translocation ile kopyalanmis ya da
     // musteri onu DMG'deki kisayolla Uygulamalar'a surüklemis. Tam olarak bir destek DMG'si
@@ -103,7 +158,8 @@ pub fn code_for_exe_from_hdiutil(info: &str, exe: &str) -> Option<String> {
     }
     let codes: Vec<String> = images.iter().filter_map(|(p, _)| code_from_name(p)).collect();
     if codes.len() == 1 {
-        return codes.into_iter().next();
+        let strict = exe.contains("/AppTranslocation/");
+        return codes.into_iter().next().map(|c| (c, strict));
     }
     None
 }
@@ -217,5 +273,13 @@ mod tests {
         assert_eq!(f(INFO, "/Volumes/FenixRemote 1/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
         assert_eq!(f(INFO, "/private/var/folders/x/T/AppTranslocation/U/d/FenixRemote.app/Contents/MacOS/FenixRemote"), Some("482913".into()));
         assert_eq!(f("", "/Volumes/FenixRemote/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
+    }
+
+    #[test]
+    fn strictness_of_dmg_match() {
+        use super::dmg_match as m;
+        assert_eq!(m(INFO, "/Volumes/FenixRemote/FenixRemote.app/Contents/MacOS/FenixRemote"), Some(("482913".into(), true)));
+        assert_eq!(m(INFO, "/private/var/folders/x/T/AppTranslocation/U/d/FenixRemote.app/Contents/MacOS/FenixRemote"), Some(("482913".into(), true)));
+        assert_eq!(m(INFO, "/Applications/FenixRemote.app/Contents/MacOS/FenixRemote"), Some(("482913".into(), false)));
     }
 }

@@ -2685,6 +2685,8 @@ pub fn read_custom_client(config: &str) {
                 .insert(k, v.to_owned());
         };
     }
+    // FenixRemote: destek dosyasında sadeleştirilmiş (yalnızca gelen bağlantı) arayüz
+    crate::fenix_support::apply_support_ui();
 }
 
 #[inline]
