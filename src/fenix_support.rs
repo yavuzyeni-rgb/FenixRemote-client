@@ -95,11 +95,15 @@ pub fn code_for_exe_from_hdiutil(info: &str, exe: &str) -> Option<String> {
     if let Some((path, _)) = images.iter().find(|(_, m)| m.iter().any(|x| inside(x))) {
         return code_from_name(path);
     }
-    if exe.contains("/AppTranslocation/") {
-        let codes: Vec<String> = images.iter().filter_map(|(p, _)| code_from_name(p)).collect();
-        if codes.len() == 1 {
-            return codes.into_iter().next();
-        }
+    // Uygulama takili bir disk goruntusunden calismiyor: App Translocation ile kopyalanmis ya da
+    // musteri onu DMG'deki kisayolla Uygulamalar'a surüklemis. Tam olarak bir destek DMG'si
+    // takiliysa kod odur. Baska bir diskten (/Volumes/...) calisan kopya baglanmaz.
+    if exe.starts_with("/Volumes/") {
+        return None;
+    }
+    let codes: Vec<String> = images.iter().filter_map(|(p, _)| code_from_name(p)).collect();
+    if codes.len() == 1 {
+        return codes.into_iter().next();
     }
     None
 }
@@ -202,8 +206,13 @@ mod tests {
     fn dmg_code_bound_to_running_app() {
         use super::code_for_exe_from_hdiutil as f;
         assert_eq!(f(INFO, "/Volumes/FenixRemote/FenixRemote.app/Contents/MacOS/FenixRemote"), Some("482913".into()));
-        // kurulu uygulama, takılı destek görüntüsü olsa bile katılmaz
-        assert_eq!(f(INFO, "/Applications/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
+        // Uygulamalar'a sürüklenmiş kopya: tek destek görüntüsü takılıysa onun kodu
+        assert_eq!(f(INFO, "/Applications/FenixRemote.app/Contents/MacOS/FenixRemote"), Some("482913".into()));
+        let two = format!("{}================================================\nimage-path      : /Users/a/Downloads/FenixRemote-Destek-111222.dmg\n/dev/disk7s1\t41504653-0000\t/Volumes/FenixRemote 2\n", INFO);
+        assert_eq!(f(&two, "/Applications/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
+        assert_eq!(f(&two, "/Volumes/FenixRemote 2/FenixRemote.app/Contents/MacOS/FenixRemote"), Some("111222".into()));
+        let none = "image-path      : /Users/a/Other.dmg\n/dev/disk6s1\t41504653-0000\t/Volumes/Other\n";
+        assert_eq!(f(none, "/Applications/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
         // benzer adlı başka bir birim eşleşmez
         assert_eq!(f(INFO, "/Volumes/FenixRemote 1/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
         assert_eq!(f(INFO, "/private/var/folders/x/T/AppTranslocation/U/d/FenixRemote.app/Contents/MacOS/FenixRemote"), Some("482913".into()));
