@@ -186,27 +186,39 @@ pub fn start() {
         return;
     };
     log::info!("FenixRemote destek kodu bulundu: {}", code);
-    std::thread::spawn(move || {
-        let rt = match hbb_common::tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-        {
-            Ok(rt) => rt,
-            Err(e) => {
-                log::error!("destek: runtime oluşturulamadı: {}", e);
-                return;
-            }
-        };
-        rt.block_on(run(code));
-    });
+    std::thread::spawn(move || run(code));
 }
 
-async fn run(code: String) {
+/// Katılım döngüsü. DİKKAT: `current_id()` (ipc::get_config) kendi tokio runtime'ını açar;
+/// bir runtime'ın içinden (block_on/async) çağrılırsa panikler ve release derlemesinde
+/// (panic = 'abort') tüm program kapanır. Bu yüzden döngü senkron; yalnızca HTTP isteği
+/// ayrı bir runtime'da çalışır.
+fn run(code: String) {
+    let rt = match hbb_common::tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(rt) => rt,
+        Err(e) => {
+            log::error!("destek: runtime oluşturulamadı: {}", e);
+            return;
+        }
+    };
     let started = std::time::Instant::now();
     let mut joined = false;
+    let mut warned = false;
     while started.elapsed() < MAX_RUNTIME {
         let id = current_id();
-        let api = crate::ui_interface::get_api_server();
+        // ui_interface seçenek önbelleği bu iş parçacığında henüz dolmamış olabilir;
+        // custom.txt'deki zorunlu ayarlar Config üzerinden okunur.
+        let api = crate::common::get_api_server(
+            Config::get_option("api-server"),
+            Config::get_option("custom-rendezvous-server"),
+        );
+        if (id.is_empty() || api.is_empty()) && !warned {
+            log::info!("destek: ID ya da sunucu henüz hazır değil (id boş: {}, api boş: {})", id.is_empty(), api.is_empty());
+            warned = true;
+        }
         if !id.is_empty() && !api.is_empty() {
             let body = serde_json::json!({
                 "code": code,
@@ -217,7 +229,8 @@ async fn run(code: String) {
                 "uuid": crate::encode64(hbb_common::get_uuid()),
             });
             let url = format!("{}/fx/client/join", api);
-            match crate::post_request(url, body.to_string(), "Content-Type: application/json").await {
+            let res = rt.block_on(crate::post_request(url, body.to_string(), "Content-Type: application/json"));
+            match res {
                 Ok(resp) => {
                     let v: serde_json::Value = serde_json::from_str(&resp).unwrap_or_default();
                     match v["status"].as_str() {
@@ -238,7 +251,7 @@ async fn run(code: String) {
             }
         }
         let wait = if joined { HEARTBEAT } else { Duration::from_secs(3) };
-        hbb_common::sleep(wait.as_secs_f32()).await;
+        std::thread::sleep(wait);
     }
 }
 
