@@ -180,6 +180,40 @@ fn current_id() -> String {
     Config::get_id()
 }
 
+/// Release derlemesi `panic = 'abort'` ile derlenir: bir panik programı mesaj bırakmadan
+/// kapatır (kayıt dosyası da tamponda kalır). Panik mesajını ve yerini hem kayda yazar hem
+/// kayıt klasörüne `panic.txt` olarak eşzamanlı ekler.
+pub fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current().name().unwrap_or("?").to_owned();
+        let bt = std::backtrace::Backtrace::force_capture();
+        let msg = format!(
+            "[{}] PANIC (thread {}): {}\n{}\n",
+            chrono_like_now(),
+            thread,
+            info,
+            bt
+        );
+        log::error!("{}", msg);
+        log::logger().flush();
+        let path = Config::log_path().join("panic.txt");
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            use std::io::Write;
+            let _ = f.write_all(msg.as_bytes());
+            let _ = f.sync_all();
+        }
+        prev(info);
+    }));
+}
+
+fn chrono_like_now() -> String {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs().to_string())
+        .unwrap_or_default()
+}
+
 /// Destek kodu varsa arka planda sunucuya kayıt ve periyodik bildirim başlatır.
 pub fn start() {
     let Some(code) = support_code() else {

@@ -192,6 +192,8 @@ pub fn core_main() -> Option<CoreMainAction> {
         }
     }
     hbb_common::init_log(false, &log_name);
+    // FenixRemote: panic = 'abort' süreci sessizce kapatır; nedeni kayda yazılsın
+    crate::fenix_support::install_panic_hook();
 
     // linux uni (url) go here.
     #[cfg(all(target_os = "linux", feature = "flutter"))]
