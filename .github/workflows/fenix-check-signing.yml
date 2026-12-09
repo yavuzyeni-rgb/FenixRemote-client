@@ -59,10 +59,10 @@ jobs:
           if "BEGIN PRIVATE KEY" not in d["private_key"]:
               sys.exit("private_key .p8 icerigi gibi gorunmuyor")
           open("AuthKey.p8", "w").write(d["private_key"])
-          open("ids", "w").write(f'{d["key_id"]} {d["issuer_id"]}')
+          open("ids", "w").write(f"{d['key_id']} {d['issuer_id']}\n")
           print("key.json bicimi dogru")
           PY
           read KEY_ID ISSUER < ids
-          xcrun notarytool history --key AuthKey.p8 --key-id "$KEY_ID" --issuer "$ISSUER" > /dev/null
+          out=$(xcrun notarytool history --key AuthKey.p8 --key-id "$KEY_ID" --issuer "$ISSUER" 2>&1) || { echo "$out" | head -20; rm -f key.json AuthKey.p8 ids; exit 1; }
           echo "Apple notary servisi anahtari kabul etti"
           rm -f key.json AuthKey.p8 ids
