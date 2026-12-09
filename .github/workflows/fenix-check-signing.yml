@@ -1,0 +1,65 @@
+# FenixRemote: imza gizli değerlerini tam derleme yapmadan doğrular (2-3 dakika).
+# Değerlerin kendisini yazdırmaz; yalnızca çalışıp çalışmadıklarını gösterir.
+name: FenixRemote imza kontrolu
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-14
+    steps:
+      - name: Gizli degerler tanimli mi
+        env:
+          P12: ${{ secrets.MACOS_P12_BASE64 }}
+          PASS: ${{ secrets.MACOS_P12_PASSWORD }}
+          IDENT: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
+          NOTARY: ${{ secrets.MACOS_NOTARIZE_JSON }}
+        run: |
+          ok=1
+          for v in P12 PASS IDENT NOTARY; do
+            if [ -z "${!v}" ]; then echo "::error::$v bos"; ok=0; else echo "$v: tanimli"; fi
+          done
+          [ $ok = 1 ]
+
+      - name: Sertifikayi ice aktar (p12 + sifre)
+        uses: apple-actions/import-codesign-certs@253ddeeac23f2bdad1646faac5c8c2832e800071 # v1
+        with:
+          p12-file-base64: ${{ secrets.MACOS_P12_BASE64 }}
+          p12-password: ${{ secrets.MACOS_P12_PASSWORD }}
+          keychain: fenixcheck
+          keychain-password: ${{ secrets.MACOS_P12_PASSWORD }}
+
+      - name: Kimlik adi sertifikayla eslesiyor mu (deneme imzasi)
+        run: |
+          security default-keychain -s fenixcheck.keychain
+          security find-identity -v -p codesigning | sed -E 's/[0-9A-F]{40}/<hash>/'
+          printf 'int main(){return 0;}' > t.c && cc t.c -o t
+          # kimlik gizli degeri kendi tirnaklarini tasir (derleme is akisindaki kullanim gibi)
+          codesign --force --options runtime --timestamp -s ${{ secrets.MACOS_CODESIGN_IDENTITY }} t
+          codesign -dv --verbose=2 t 2>&1 | grep -E "^(Authority|TeamIdentifier|Timestamp)"
+
+      - name: Apple onay (notarization) anahtari calisiyor mu
+        env:
+          NOTARY: ${{ secrets.MACOS_NOTARIZE_JSON }}
+        run: |
+          echo "$NOTARY" | base64 --decode > key.json
+          python3 - <<'PY'
+          import json, sys
+          d = json.load(open("key.json"))
+          missing = [k for k in ("issuer_id", "key_id", "private_key") if not d.get(k)]
+          if missing:
+              sys.exit(f"key.json eksik alan: {missing}")
+          if "BEGIN PRIVATE KEY" not in d["private_key"]:
+              sys.exit("private_key .p8 icerigi gibi gorunmuyor")
+          open("AuthKey.p8", "w").write(d["private_key"])
+          open("ids", "w").write(f'{d["key_id"]} {d["issuer_id"]}')
+          print("key.json bicimi dogru")
+          PY
+          read KEY_ID ISSUER < ids
+          xcrun notarytool history --key AuthKey.p8 --key-id "$KEY_ID" --issuer "$ISSUER" > /dev/null
+          echo "Apple notary servisi anahtari kabul etti"
+          rm -f key.json AuthKey.p8 ids
