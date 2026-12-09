@@ -99,6 +99,27 @@ WIN_SIGN_OUTER = """      - name: FenixRemote EV imza (kurulum dosyalari)
 """
 
 
+# rcodesign "unified api key" private_key alanini base64 DER bekler; secret PEM (.p8 metni)
+# tutuyor (fenix-check-signing.yml ve notarytool icin). Burada DER'e cevrilir.
+MAC_NOTARY_KEY = """      - name: FenixRemote notary anahtarini rcodesign bicimine cevir
+        if: env.MACOS_P12_BASE64 != null
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json
+          p = "${{ github.workspace }}/rustdesk.json"
+          d = json.load(open(p))
+          k = d["private_key"]
+          if "BEGIN" in k:
+              body = "".join(l.strip() for l in k.splitlines() if l.strip() and not l.startswith("-----"))
+              d["private_key"] = base64.b64encode(base64.b64decode(body)).decode()
+              json.dump(d, open(p, "w"))
+          print("notary anahtari hazir")
+          PY
+
+"""
+
+
 def mac_rename(j: str) -> str:
     """macOS paketi FenixRemote.app adıyla üretilir (AppInfo.xcconfig PRODUCT_NAME)."""
     j = must_sub(r"RustDesk\.app/Contents/MacOS/RustDesk ", "FenixRemote.app/Contents/MacOS/FenixRemote ", j)
@@ -170,6 +191,7 @@ def main():
             j = must_sub(r"(?m)^(      - name: Sign rustdesk self-extracted file\n)", WIN_SIGN_OUTER + r"\1", j, count=1)
         if name == "build-for-macOS":
             j = must_sub(r"(?m)^(      - name: create unsigned dmg\n)", MAC_CUSTOM + r"\1", j, count=1)
+            j = must_sub(r"(?m)^(      - name: Install rcodesign tool\n)", MAC_NOTARY_KEY + r"\1", j, count=1)
             j = mac_rename(j)
             j = gate_platform(j, "inputs.platform != 'windows'")
         out.append(j.rstrip() + "\n\n")

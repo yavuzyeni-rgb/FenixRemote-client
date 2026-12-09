@@ -681,6 +681,22 @@ jobs:
           fileDir: ${{ github.workspace }}
           encodedString: ${{ secrets.MACOS_NOTARIZE_JSON }}
 
+      - name: FenixRemote notary anahtarini rcodesign bicimine cevir
+        if: env.MACOS_P12_BASE64 != null
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import base64, json
+          p = "${{ github.workspace }}/rustdesk.json"
+          d = json.load(open(p))
+          k = d["private_key"]
+          if "BEGIN" in k:
+              body = "".join(l.strip() for l in k.splitlines() if l.strip() and not l.startswith("-----"))
+              d["private_key"] = base64.b64encode(base64.b64decode(body)).decode()
+              json.dump(d, open(p, "w"))
+          print("notary anahtari hazir")
+          PY
+
       - name: Install rcodesign tool
         if: env.MACOS_P12_BASE64 != null
         shell: bash
