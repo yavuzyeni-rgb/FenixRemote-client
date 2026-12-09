@@ -38,6 +38,15 @@ on:
         description: "Windows dosyalarini EV sertifikasiyla imzala (SSL.com eSigner; derleme basina 3 imza kotadan duser)"
         type: boolean
         default: false
+      platform:
+        description: "Derlenecek platform (secilmeyenin release dosyalari oldugu gibi kalir)"
+        type: choice
+        options: [hepsi, windows, mac]
+        default: hepsi
+      cache:
+        description: "vcpkg/bridge onbellegini kullan (hizli). Kapatilirsa her sey sifirdan derlenir."
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -98,6 +107,23 @@ def mac_rename(j: str) -> str:
     return j
 
 
+# Upstream, yayin derlemelerinde (upload-artifact) onbellegi kapatir: baska bir is akisinin
+# yazdigi onbellek yayinlanan dosyaya karismasin diye. Bu depoda is akislarini yalnizca biz
+# calistiriyoruz ve onbellek sadece master'da kaydediliyor; bu yuzden onbellek "cache"
+# girdisine baglanir. Testler (upload-artifact'a bagli diger kosullar) kapali kalir.
+CACHE_STEP = re.compile(r"(?ms)^      - name: [^\n]*[Cc]ache[^\n]*\n.*?(?=^      - name: |\Z)")
+
+
+def wire_cache(j: str) -> str:
+    j = j.replace("use-cache: ${{ !inputs.upload-artifact }}", "use-cache: ${{ inputs.cache }}")
+    j = j.replace("doNotCache: ${{ inputs.upload-artifact }}", "doNotCache: ${{ !inputs.cache }}")
+    return CACHE_STEP.sub(lambda m: m.group(0).replace("!inputs.upload-artifact", "inputs.cache"), j)
+
+
+def gate_platform(j: str, cond: str) -> str:
+    return must_sub(r"(?m)^(    needs: \[[^\]]*\]\n)", r"\1    if: ${{ " + cond + " }}\n", j, count=1)
+
+
 def split_jobs(text: str):
     head, jobs_part = text.split("\njobs:\n", 1)
     parts = re.split(r"(?m)^(?=  [A-Za-z0-9_-]+:\s*$)", jobs_part)
@@ -131,18 +157,21 @@ def main():
 
     out = []
     for name in KEEP_JOBS:
-        j = jobs[name]
+        j = wire_cache(jobs[name])
         j = j.replace("!inputs.upload-artifact", "false").replace("inputs.upload-artifact", "true")
         j = j.replace("inputs.publish-update-metadata", "false")
         if name == "build-RustDeskTempTopMostWindow":
             j = must_sub(r"\n\s*- \{[^}]*windows-11-arm[^}]*\}", "", j)
+            j = gate_platform(j, "inputs.platform != 'mac'")
         if name == "build-for-windows-flutter":
             j = must_sub(r"\n\s*- \{[^}]*aarch64-pc-windows-msvc[^}]*\}", "", j)
+            j = gate_platform(j, "inputs.platform != 'mac'")
             j = must_sub(r"(?m)^(      - name: Upload unsigned\n)", WIN_CUSTOM + WIN_SIGN_INNER + r"\1", j, count=1)
             j = must_sub(r"(?m)^(      - name: Sign rustdesk self-extracted file\n)", WIN_SIGN_OUTER + r"\1", j, count=1)
         if name == "build-for-macOS":
             j = must_sub(r"(?m)^(      - name: create unsigned dmg\n)", MAC_CUSTOM + r"\1", j, count=1)
             j = mac_rename(j)
+            j = gate_platform(j, "inputs.platform != 'windows'")
         out.append(j.rstrip() + "\n\n")
 
     DST.write_text(HEADER + env.rstrip() + "\n\njobs:\n" + "".join(out))

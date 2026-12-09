@@ -12,6 +12,15 @@ on:
         description: "Windows dosyalarini EV sertifikasiyla imzala (SSL.com eSigner; derleme basina 3 imza kotadan duser)"
         type: boolean
         default: false
+      platform:
+        description: "Derlenecek platform (secilmeyenin release dosyalari oldugu gibi kalir)"
+        type: choice
+        options: [hepsi, windows, mac]
+        default: hepsi
+      cache:
+        description: "vcpkg/bridge onbellegini kullan (hizli). Kapatilirsa her sey sifirdan derlenir."
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -118,10 +127,11 @@ jobs:
     needs: [validate-update-metadata-keys]
     uses: ./.github/workflows/bridge.yml
     with:
-      use-cache: ${{ false }}
+      use-cache: ${{ inputs.cache }}
 
   build-RustDeskTempTopMostWindow:
     needs: [validate-update-metadata-keys]
+    if: ${{ inputs.platform != 'mac' }}
     uses: ./.github/workflows/third-party-RustDeskTempTopMostWindow.yml
     strategy:
       fail-fast: false
@@ -141,6 +151,7 @@ jobs:
   build-for-windows-flutter:
     name: ${{ matrix.job.target }}
     needs: [build-RustDeskTempTopMostWindow, generate-bridge]
+    if: ${{ inputs.platform != 'mac' }}
     runs-on: ${{ matrix.job.os }}
     strategy:
       fail-fast: false
@@ -158,7 +169,7 @@ jobs:
             }
     steps:
       - name: Export GitHub Actions cache environment variables
-        if: ${{ false }}
+        if: ${{ inputs.cache }}
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
         with:
           script: |
@@ -281,11 +292,11 @@ jobs:
         with:
           vcpkgDirectory: C:\vcpkg
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: ${{ true }}
+          doNotCache: ${{ !inputs.cache }}
 
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
-        if: ${{ false }}
+        if: ${{ inputs.cache }}
         uses: ./.github/actions/vcpkg-cache-restore
         with:
           name: ${{ matrix.job.target }}
@@ -312,7 +323,7 @@ jobs:
         shell: bash
 
       - name: Save vcpkg binary cache
-        if: ${{ false && github.ref == 'refs/heads/master' }}
+        if: ${{ inputs.cache && github.ref == 'refs/heads/master' }}
         uses: ./.github/actions/vcpkg-cache-save
         with:
           name: ${{ matrix.job.target }}
@@ -609,6 +620,7 @@ jobs:
     name: ${{ matrix.job.target }}
     runs-on: ${{ matrix.job.os }}
     needs: [generate-bridge]
+    if: ${{ inputs.platform != 'windows' }}
     strategy:
       fail-fast: false
       matrix:
@@ -632,7 +644,7 @@ jobs:
             }
     steps:
       - name: Export GitHub Actions cache environment variables
-        if: ${{ false }}
+        if: ${{ inputs.cache }}
         uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
         with:
           script: |
@@ -768,11 +780,11 @@ jobs:
         uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
         with:
           vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
-          doNotCache: ${{ true }}
+          doNotCache: ${{ !inputs.cache }}
 
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
-        if: ${{ false }}
+        if: ${{ inputs.cache }}
         uses: ./.github/actions/vcpkg-cache-restore
         with:
           name: ${{ matrix.job.target }}
@@ -796,7 +808,7 @@ jobs:
           head -n 100 "${VCPKG_ROOT}/buildtrees/ffmpeg/build-${{ matrix.job.vcpkg-triplet }}-rel-out.log" || true
 
       - name: Save vcpkg binary cache
-        if: ${{ false && github.ref == 'refs/heads/master' }}
+        if: ${{ inputs.cache && github.ref == 'refs/heads/master' }}
         uses: ./.github/actions/vcpkg-cache-save
         with:
           name: ${{ matrix.job.target }}
