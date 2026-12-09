@@ -25,7 +25,7 @@ KEEP_JOBS = [
 ]
 
 HEADER = """# OTOMATIK URETILDI: fenix/tools/derive_workflow.py (kaynak: flutter-build.yml). Elle duzenlemeyin.
-name: FenixRemote build (Windows x64 + macOS, imzasiz)
+name: FenixRemote build (Windows x64 + macOS)
 
 on:
   workflow_dispatch:
@@ -34,6 +34,10 @@ on:
         description: "GitHub release etiketi (on surum)"
         type: string
         default: "fenix-test"
+      sign:
+        description: "Windows dosyalarini EV sertifikasiyla imzala (SSL.com eSigner; derleme basina 3 imza kotadan duser)"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -52,12 +56,46 @@ MAC_CUSTOM = """      - name: FenixRemote custom.txt
         if: env.UPLOAD_ARTIFACT == 'true'
         shell: bash
         run: |
-          APP=./flutter/build/macos/Build/Products/Release/RustDesk.app
+          APP=./flutter/build/macos/Build/Products/Release/FenixRemote.app
           cp fenix/brand/custom.txt "$APP/Contents/Resources/custom.txt"
           # Resources degistigi icin ad-hoc imza yenilenir (Apple Silicon imzasiz uygulamayi calistirmaz)
           if [ -z "${MACOS_P12_BASE64}" ]; then codesign --force --deep -s - "$APP"; fi
 
 """
+
+
+WIN_SIGN_INNER = """      - name: FenixRemote EV imza (uygulama)
+        if: inputs.sign
+        shell: pwsh
+        env:
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+        run: ./fenix/tools/sign-windows.ps1 ./rustdesk/rustdesk.exe
+
+"""
+
+WIN_SIGN_OUTER = """      - name: FenixRemote EV imza (kurulum dosyalari)
+        if: inputs.sign
+        shell: pwsh
+        env:
+          ESIGNER_USERNAME: ${{ secrets.ESIGNER_USERNAME }}
+          ESIGNER_PASSWORD: ${{ secrets.ESIGNER_PASSWORD }}
+          ESIGNER_CREDENTIAL_ID: ${{ secrets.ESIGNER_CREDENTIAL_ID }}
+          ESIGNER_TOTP_SECRET: ${{ secrets.ESIGNER_TOTP_SECRET }}
+        run: |
+          Get-ChildItem ./SignOutput -Include *.exe, *.msi -Recurse | ForEach-Object { ./fenix/tools/sign-windows.ps1 $_.FullName }
+
+"""
+
+
+def mac_rename(j: str) -> str:
+    """macOS paketi FenixRemote.app adıyla üretilir (AppInfo.xcconfig PRODUCT_NAME)."""
+    j = must_sub(r"RustDesk\.app/Contents/MacOS/RustDesk ", "FenixRemote.app/Contents/MacOS/FenixRemote ", j)
+    j = must_sub(r"RustDesk\.app", "FenixRemote.app", j)
+    j = must_sub(r"create-dmg --icon", 'create-dmg --volname "FenixRemote" --icon', j)
+    return j
 
 
 def split_jobs(text: str):
@@ -100,9 +138,11 @@ def main():
             j = must_sub(r"\n\s*- \{[^}]*windows-11-arm[^}]*\}", "", j)
         if name == "build-for-windows-flutter":
             j = must_sub(r"\n\s*- \{[^}]*aarch64-pc-windows-msvc[^}]*\}", "", j)
-            j = must_sub(r"(?m)^(      - name: Upload unsigned\n)", WIN_CUSTOM + r"\1", j, count=1)
+            j = must_sub(r"(?m)^(      - name: Upload unsigned\n)", WIN_CUSTOM + WIN_SIGN_INNER + r"\1", j, count=1)
+            j = must_sub(r"(?m)^(      - name: Sign rustdesk self-extracted file\n)", WIN_SIGN_OUTER + r"\1", j, count=1)
         if name == "build-for-macOS":
             j = must_sub(r"(?m)^(      - name: create unsigned dmg\n)", MAC_CUSTOM + r"\1", j, count=1)
+            j = mac_rename(j)
         out.append(j.rstrip() + "\n\n")
 
     DST.write_text(HEADER + env.rstrip() + "\n\njobs:\n" + "".join(out))

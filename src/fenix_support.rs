@@ -5,6 +5,8 @@
 //! okur ve kendi ID'sini `<api-server>/fx/client/join` adresine bildirir. Teknisyen panelde
 //! "Destek oturumları" listesinde müşteriyi görür ve bağlanır; müşteri ekranda kabul eder.
 //!
+//! macOS'ta kod, indirilen FenixRemote-Destek-<kod>.dmg dosyasının adından okunur.
+//!
 //! Şifre gönderilmez: bağlantı müşterinin onayıyla kurulur.
 
 use hbb_common::{config::Config, log};
@@ -42,8 +44,54 @@ pub fn support_code() -> Option<String> {
             return Some(c);
         }
     }
-    let exe = std::env::current_exe().ok()?;
-    code_from_name(exe.to_str().unwrap_or_default())
+    if let Some(c) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| code_from_name(exe.to_str().unwrap_or_default()))
+    {
+        return Some(c);
+    }
+    #[cfg(target_os = "macos")]
+    if let Some(c) = macos_code_from_dmg() {
+        return Some(c);
+    }
+    None
+}
+
+/// macOS: uygulama paketinin adı sabittir; kod indirilen .dmg'nin adındadır
+/// (FenixRemote-Destek-123456.dmg). Önce takılı disk görüntülerine, sonra son
+/// 3 saatte İndirilenler'e inmiş destek dosyalarına bakılır.
+#[cfg(target_os = "macos")]
+fn macos_code_from_dmg() -> Option<String> {
+    if let Ok(out) = std::process::Command::new("/usr/bin/hdiutil").arg("info").output() {
+        let text = String::from_utf8_lossy(&out.stdout);
+        for line in text.lines() {
+            if let Some(path) = line.trim().strip_prefix("image-path") {
+                let path = path.trim_start_matches(|c: char| c == ' ' || c == ':' || c == '\t');
+                if let Some(c) = code_from_name(path) {
+                    return Some(c);
+                }
+            }
+        }
+    }
+    let home = std::env::var("HOME").ok()?;
+    let dir = std::path::Path::new(&home).join("Downloads");
+    let now = std::time::SystemTime::now();
+    let mut best: Option<(std::time::SystemTime, String)> = None;
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if !name.to_lowercase().ends_with(".dmg") {
+            continue;
+        }
+        let Some(code) = code_from_name(&name) else { continue };
+        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else { continue };
+        if now.duration_since(modified).map_or(true, |d| d > Duration::from_secs(3 * 3600)) {
+            continue;
+        }
+        if best.as_ref().map_or(true, |(t, _)| modified > *t) {
+            best = Some((modified, code));
+        }
+    }
+    best.map(|(_, c)| c)
 }
 
 /// Destek dosyası adı mı? (Windows'ta hızlı destek / taşınabilir modu açmak için)
@@ -135,5 +183,6 @@ mod tests {
         assert_eq!(code_from_name("fenixremote_destek_000123.exe"), Some("000123".into()));
         assert_eq!(code_from_name("FenixRemote-1.5.5-windows-x64.exe"), None);
         assert_eq!(code_from_name("FenixRemote-Destek-12345.exe"), None);
+        assert_eq!(code_from_name("/Users/a/Downloads/FenixRemote-Destek-482913 (2).dmg"), Some("482913".into()));
     }
 }
