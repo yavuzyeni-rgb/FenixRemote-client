@@ -1,10 +1,10 @@
 {
-  "_comment": "FenixRemote istemci yapilandirmasi. gen_custom.py ile imzalanip custom.txt olur. Test: yerel DNS fenixremote.fenixel.net (10.41.40.20).",
+  "_comment": "FenixRemote istemci yapilandirmasi. gen_custom.py ile imzalanip custom.txt olur. Sunucu: fenixremote.fenixel.com (HTTPS panel/API, 21115-21117 ID/relay).",
   "app-name": "FenixRemote",
   "override-settings": {
-    "custom-rendezvous-server": "fenixremote.fenixel.net",
-    "relay-server": "fenixremote.fenixel.net",
-    "api-server": "http://fenixremote.fenixel.net:21114",
+    "custom-rendezvous-server": "fenixremote.fenixel.com",
+    "relay-server": "fenixremote.fenixel.com",
+    "api-server": "https://fenixremote.fenixel.com",
     "key": "DOhN+NbWwhtTfXRtF4tKBe83i9EhlUasoqss1+J93TM="
   },
   "default-settings": {
