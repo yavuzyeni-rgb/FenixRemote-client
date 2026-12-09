@@ -228,6 +228,8 @@ pub fn core_main() -> Option<CoreMainAction> {
             hbb_common::config::PeerConfig::preload_peers();
         }
         std::thread::spawn(move || crate::start_server(false, no_server));
+        // FenixRemote: dosya adında destek kodu varsa oturuma katıl
+        crate::fenix_support::start();
     } else {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         // Root CLI management commands must talk to the user `--server` main IPC.
@@ -925,5 +927,9 @@ fn parse_silent_install_args(args: &[String]) -> (Option<bool>, bool) {
 #[inline]
 fn is_quick_support_exe(exe: &str) -> bool {
     let exe = exe.to_lowercase();
-    exe.contains("-qs-") || exe.contains("-qs.exe") || exe.contains("_qs.exe")
+    exe.contains("-qs-")
+        || exe.contains("-qs.exe")
+        || exe.contains("_qs.exe")
+        // FenixRemote: destek kodu ile indirilen dosya (FenixRemote-Destek-123456.exe)
+        || crate::fenix_support::is_support_exe(&exe)
 }

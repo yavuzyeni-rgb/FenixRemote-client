@@ -48,6 +48,8 @@ mod trusted_devices;
 mod clipboard;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub mod core_main;
+// FenixRemote: destek kodu ile anlık destek oturumu
+pub mod fenix_support;
 mod custom_server;
 mod lang;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -375,7 +375,22 @@ mod win {
     #[inline]
     pub(super) fn is_quick_support_exe(exe: &str) -> bool {
         let exe = exe.to_lowercase();
-        exe.contains("-qs-") || exe.contains("-qs.exe") || exe.contains("_qs.exe")
+        exe.contains("-qs-")
+            || exe.contains("-qs.exe")
+            || exe.contains("_qs.exe")
+            // FenixRemote: destek kodu dosyası (src/fenix_support.rs ile aynı kural)
+            || exe
+                .rsplit(['\\', '/'])
+                .next()
+                .and_then(|f| f.find("destek").map(|p| f[p + 6..].to_owned()))
+                .map(|r| {
+                    r.trim_start_matches(|c: char| c == '-' || c == '_' || c == ' ')
+                        .chars()
+                        .take_while(|c| c.is_ascii_digit())
+                        .count()
+                        == 6
+                })
+                .unwrap_or(false)
     }
 }
 
