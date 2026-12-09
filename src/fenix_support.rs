@@ -58,40 +58,50 @@ pub fn support_code() -> Option<String> {
 }
 
 /// macOS: uygulama paketinin adı sabittir; kod indirilen .dmg'nin adındadır
-/// (FenixRemote-Destek-123456.dmg). Önce takılı disk görüntülerine, sonra son
-/// 3 saatte İndirilenler'e inmiş destek dosyalarına bakılır.
+/// (FenixRemote-Destek-123456.dmg). Kod YALNIZCA çalışan uygulamanın içinde bulunduğu
+/// disk görüntüsünden okunur: kurulu uygulama ya da başka bir yerden açılan kopya, ortamda
+/// duran bir destek dosyası yüzünden kendiliğinden bir oturuma katılmaz.
 #[cfg(target_os = "macos")]
 fn macos_code_from_dmg() -> Option<String> {
-    if let Ok(out) = std::process::Command::new("/usr/bin/hdiutil").arg("info").output() {
-        let text = String::from_utf8_lossy(&out.stdout);
-        for line in text.lines() {
-            if let Some(path) = line.trim().strip_prefix("image-path") {
-                let path = path.trim_start_matches(|c: char| c == ' ' || c == ':' || c == '\t');
-                if let Some(c) = code_from_name(path) {
-                    return Some(c);
+    let exe = std::env::current_exe().ok()?;
+    let out = std::process::Command::new("/usr/bin/hdiutil").arg("info").output().ok()?;
+    code_for_exe_from_hdiutil(&String::from_utf8_lossy(&out.stdout), exe.to_str()?)
+}
+
+/// `hdiutil info` çıktısından, `exe` yolunu içeren takılı görüntünün destek kodunu bulur.
+/// Gatekeeper uygulamayı rastgele bir yola taşıdıysa (App Translocation) bağ kurulamaz;
+/// o durumda yalnızca tek bir destek görüntüsü takılıysa onun kodu kabul edilir.
+pub fn code_for_exe_from_hdiutil(info: &str, exe: &str) -> Option<String> {
+    let mut images: Vec<(String, Vec<String>)> = Vec::new();
+    for section in info.split("================================================") {
+        let mut image_path = None;
+        let mut mounts = Vec::new();
+        for line in section.lines() {
+            if let Some(rest) = line.strip_prefix("image-path") {
+                image_path = Some(rest.trim_start_matches(|c: char| c == ' ' || c == ':' || c == '\t').to_string());
+            } else if line.starts_with("/dev/") {
+                if let Some(mount) = line.split('\t').nth(2).map(str::trim) {
+                    if mount.starts_with('/') {
+                        mounts.push(mount.to_string());
+                    }
                 }
             }
         }
-    }
-    let home = std::env::var("HOME").ok()?;
-    let dir = std::path::Path::new(&home).join("Downloads");
-    let now = std::time::SystemTime::now();
-    let mut best: Option<(std::time::SystemTime, String)> = None;
-    for entry in std::fs::read_dir(dir).ok()?.flatten() {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if !name.to_lowercase().ends_with(".dmg") {
-            continue;
-        }
-        let Some(code) = code_from_name(&name) else { continue };
-        let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else { continue };
-        if now.duration_since(modified).map_or(true, |d| d > Duration::from_secs(3 * 3600)) {
-            continue;
-        }
-        if best.as_ref().map_or(true, |(t, _)| modified > *t) {
-            best = Some((modified, code));
+        if let Some(path) = image_path {
+            images.push((path, mounts));
         }
     }
-    best.map(|(_, c)| c)
+    let inside = |mount: &str| exe.starts_with(&format!("{}/", mount.trim_end_matches('/')));
+    if let Some((path, _)) = images.iter().find(|(_, m)| m.iter().any(|x| inside(x))) {
+        return code_from_name(path);
+    }
+    if exe.contains("/AppTranslocation/") {
+        let codes: Vec<String> = images.iter().filter_map(|(p, _)| code_from_name(p)).collect();
+        if codes.len() == 1 {
+            return codes.into_iter().next();
+        }
+    }
+    None
 }
 
 /// Destek dosyası adı mı? (Windows'ta hızlı destek / taşınabilir modu açmak için)
@@ -184,5 +194,19 @@ mod tests {
         assert_eq!(code_from_name("FenixRemote-1.5.5-windows-x64.exe"), None);
         assert_eq!(code_from_name("FenixRemote-Destek-12345.exe"), None);
         assert_eq!(code_from_name("/Users/a/Downloads/FenixRemote-Destek-482913 (2).dmg"), Some("482913".into()));
+    }
+
+    const INFO: &str = "framework : 1\n================================================\nimage-path      : /Users/a/Downloads/FenixRemote-Destek-482913 (2).dmg\nwriteable       : false\n/dev/disk4\tGUID_partition_scheme\t\n/dev/disk5s1\t41504653-0000\t/Volumes/FenixRemote\n================================================\nimage-path      : /Users/a/Other.dmg\n/dev/disk6s1\t41504653-0000\t/Volumes/Other\n";
+
+    #[test]
+    fn dmg_code_bound_to_running_app() {
+        use super::code_for_exe_from_hdiutil as f;
+        assert_eq!(f(INFO, "/Volumes/FenixRemote/FenixRemote.app/Contents/MacOS/FenixRemote"), Some("482913".into()));
+        // kurulu uygulama, takılı destek görüntüsü olsa bile katılmaz
+        assert_eq!(f(INFO, "/Applications/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
+        // benzer adlı başka bir birim eşleşmez
+        assert_eq!(f(INFO, "/Volumes/FenixRemote 1/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
+        assert_eq!(f(INFO, "/private/var/folders/x/T/AppTranslocation/U/d/FenixRemote.app/Contents/MacOS/FenixRemote"), Some("482913".into()));
+        assert_eq!(f("", "/Volumes/FenixRemote/FenixRemote.app/Contents/MacOS/FenixRemote"), None);
     }
 }

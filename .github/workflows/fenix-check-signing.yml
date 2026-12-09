@@ -34,12 +34,15 @@ jobs:
           keychain-password: ${{ secrets.MACOS_P12_PASSWORD }}
 
       - name: Kimlik adi sertifikayla eslesiyor mu (deneme imzasi)
+        env:
+          IDENT: ${{ secrets.MACOS_CODESIGN_IDENTITY }}
         run: |
           security default-keychain -s fenixcheck.keychain
           security find-identity -v -p codesigning | sed -E 's/[0-9A-F]{40}/<hash>/'
           printf 'int main(){return 0;}' > t.c && cc t.c -o t
-          # kimlik gizli degeri kendi tirnaklarini tasir (derleme is akisindaki kullanim gibi)
-          codesign --force --options runtime --timestamp -s ${{ secrets.MACOS_CODESIGN_IDENTITY }} t
+          # gizli deger kendi tirnaklarini tasir; betige gomulmeden ortamdan okunur
+          IDENT="${IDENT#\"}"; IDENT="${IDENT%\"}"
+          codesign --force --options runtime --timestamp -s "$IDENT" t
           codesign -dv --verbose=2 t 2>&1 | grep -E "^(Authority|TeamIdentifier|Timestamp)"
 
       - name: Apple onay (notarization) anahtari calisiyor mu

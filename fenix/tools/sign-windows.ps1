@@ -11,14 +11,23 @@ foreach ($v in 'ESIGNER_USERNAME', 'ESIGNER_PASSWORD', 'ESIGNER_CREDENTIAL_ID', 
 }
 
 $ver = 'v1.3.2'
+# CodeSignTool eSigner hesap bilgilerini alır; değiştirilmiş bir araç bunları çalabilir.
+# Bu yüzden indirilen arşivin SHA-256'sı sabittir ve uyuşmazsa hiçbir şey çalıştırılmaz.
+# Değer, SSL.com'un iki ayrı kaynağından (GitHub sürümü ve ssl.com) indirilip karşılaştırılarak girilmelidir.
+$expectedSha256 = ''
 $tools = if ($env:FENIX_TOOLS) { $env:FENIX_TOOLS } else { Join-Path $env:USERPROFILE 'fenix-tools' }
 $home_ = Join-Path $tools "CodeSignTool-$ver"
 $bat = Get-ChildItem -Recurse -Filter CodeSignTool.bat $home_ -ErrorAction SilentlyContinue | Select-Object -First 1
 if (-not $bat) {
   New-Item -ItemType Directory -Force $tools | Out-Null
   $zip = Join-Path $tools "CodeSignTool-$ver-windows.zip"
+  if (-not $expectedSha256) { throw "CodeSignTool için doğrulanmış SHA-256 girilmemiş (sign-windows.ps1)" }
   Invoke-WebRequest "https://github.com/SSLcom/CodeSignTool/releases/download/$ver/CodeSignTool-$ver-windows.zip" -OutFile $zip
-  Write-Host "CodeSignTool sha256: $((Get-FileHash $zip -Algorithm SHA256).Hash)"
+  $actual = (Get-FileHash $zip -Algorithm SHA256).Hash
+  if ($actual -ne $expectedSha256.ToUpper()) {
+    Remove-Item $zip -Force
+    throw "CodeSignTool SHA-256 uyuşmuyor (beklenen $expectedSha256, gelen $actual); imza yapılmadı"
+  }
   Expand-Archive $zip -DestinationPath $home_ -Force
   Remove-Item $zip
   $bat = Get-ChildItem -Recurse -Filter CodeSignTool.bat $home_ | Select-Object -First 1
